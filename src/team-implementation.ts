@@ -9,12 +9,46 @@ import { loadTask, writeTask } from './task-store.ts'
 import { executionPlanKey } from './execution-plan.ts'
 import { requirementConfirmed, taskExecutionProblem } from './requirements.ts'
 import { requirementDocumentProblem } from './requirement-commands.ts'
-import { attachTeamReceipt, ownedTeamWork, releaseTeamWork, reserveTeamWork, syncTeamBoard, TEAM_WORKER_PRESET, teamsEnabled } from './team-delivery.ts'
+import { attachTeamReceipt, ownedTeamWork, releaseTeamWork, reserveTeamWork, syncTeamBoard, TEAM_WORKER_PRESET, teamFileKey, teamsEnabled } from './team-delivery.ts'
 
 type WriteMode = Parameters<typeof writeTask>[3]
 
 export function activeDispatch(dispatch: { status?: string } | undefined): boolean {
   return dispatch?.status === 'starting' || dispatch?.status === 'running'
+}
+
+export function assertTeamImplementationScope(state: TaskState, item: TaskItem, cwd: string | undefined): void {
+  const plan = item.execution_plan
+  if (!plan || plan.mode !== 'spawn' || plan.boundary !== 'independent' || !plan.delegation_benefit || plan.changes?.length)
+    throw new Error('团队实施需要独立范围、有明确委派收益且仅创建或编辑文件的 spawn 计划。请重排计划，或在所有成员结束后由 Lead 直接实施。')
+  const root = state.root ?? cwd!
+  const currentFiles = new Set(plan.files.map(file => teamFileKey(root, file)))
+  for (const other of state.items) {
+    if (other === item || (other.status !== 'doing' && !activeDispatch(other.dispatch))) continue
+    if (!other.dispatch?.team || !other.execution_plan || other.execution_plan.files.some(file => currentFiles.has(teamFileKey(root, file))))
+      throw new Error(`实施项 ${item.id} 与 ${other.id} 冲突，后者是正在处理的直接实施项或包含重叠文件。请先完成或收取 ${other.id}。`)
+  }
+}
+
+/** Advise on the live round, not just the persisted "running" label. */
+function pendingTeamAction(state: TaskState, parent: Agent) {
+  const pending = state.items.flatMap(item => {
+    const dispatch = item.dispatch
+    if (!dispatch?.team || !dispatch.run_id || dispatch.parent_session !== parent.id || !activeDispatch(dispatch)) return []
+    return [{ item_id: item.id, run: ownedTeamWork(parent, state.id, item.id, dispatch.run_id) }]
+  })
+  if (!pending.length) return {}
+  const pending_items = pending.map(({ item_id }) => item_id)
+  const ready = pending.find(({ run }) => run?.outcome)
+  const lost = pending.find(({ run }) => !run)
+  const collect = (operation: 'team_collect' | 'recover_dispatch', item_id: string) =>
+    ({ tool: 'dev_task', arguments: { operation, task_id: state.id, item_id } })
+  if (ready) return { pending_items, next_call: collect('team_collect', ready.item_id),
+    next_action: `实施项 ${ready.item_id} 已结束。请收取，再处理其他待收取实施项。` }
+  if (lost) return { pending_items, next_call: collect('recover_dispatch', lost.item_id),
+    next_action: `实施项 ${lost.item_id} 缺少本进程的执行证明。请核对宿主状态并恢复执行记录。` }
+  return { pending_items, next_call: { tool: 'wait_agent', arguments: {} },
+    next_action: '可先派发文件范围独立的实施项，或用 wait_agent 等候。收到结束通知后用 team_collect 收取对应实施项。收齐后再验证和验收。' }
 }
 
 export async function startTeamImplementation(input: {
@@ -89,8 +123,7 @@ export async function startTeamImplementation(input: {
     await writeTask(ctx.fs, state, cwd, mode)
     throw new Error('团队派发失败：' + message)
   }
-  return JSON.stringify({ item_id: item.id, dispatch,
-    next_action: '可 dispatch 文件独立的实施项。用原生 wait_agent 等候，再用 dev_task team_collect 收取；测试回执和验收由 Lead 完成。' })
+  return JSON.stringify({ item_id: item.id, dispatch, ...pendingTeamAction(state, parent) })
 }
 
 export async function manageTeamImplementation(input: {
@@ -113,11 +146,11 @@ export async function manageTeamImplementation(input: {
     }
     dispatch.team.cancelled = true
     await writeTask(ctx.fs, state, cwd, mode)
-    return JSON.stringify({ item_id: item.id, cancel_requested: true, next_action: '等候成员停止后用 team_collect 收取；停止期间仍保留文件范围。' })
+    return JSON.stringify({ item_id: item.id, cancel_requested: true, ...pendingTeamAction(state, parent) })
   }
   if (activeDispatch(dispatch)) {
     if (!run) throw new Error('当前进程缺少该轮执行证明；用 recover_dispatch 核实宿主活动并恢复为可重试状态。')
-    if (!run.outcome) return JSON.stringify({ item_id: item.id, dispatch, next_action: '执行尚未结束，请用原生 wait_agent 等候。' })
+    if (!run.outcome) return JSON.stringify({ item_id: item.id, dispatch, ...pendingTeamAction(state, parent) })
     const valid = await run.validate().catch(() => false)
     const accepted = !!dispatch.team.message_id && !!run.authorizedTurn && !!dispatch.team.activation_id
       && dispatch.team.activation_id === run.outcome.runId && !run.cancelled && !run.unexpectedInput && valid
@@ -134,5 +167,8 @@ export async function manageTeamImplementation(input: {
   await writeTask(ctx.fs, state, cwd, mode)
   if (run) releaseTeamWork(run)
   return JSON.stringify({ item_id: item.id, dispatch,
-    next_action: dispatch.status === 'completed' ? 'Lead 检查交付，执行 verify 和计划要求的审核，再用 accept_item。' : '确认遗留工作树改动后，用 team_resume 复用成员或 dispatch 新派发。' })
+    next_action: item.status === 'done' ? '实施项已验收。' : dispatch.status === 'completed'
+      ? 'Lead 检查交付，使用现有有效测试回执或执行 verify，按计划审核后用 accept_item 验收。'
+      : '检查遗留工作树改动后，用 team_resume 提供 team_message 复用成员，或用 dispatch 新派发。',
+    ...pendingTeamAction(state, parent) })
 }

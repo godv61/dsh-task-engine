@@ -36,8 +36,8 @@ The contract check covers 40 Remote methods and 79 strict codec factories.
 entry points, browser registration, core regressions, real Git hooks, and the CLI.
 
 Tests of unrelated gates use an explicit post-confirmation fixture in
-`scripts/fixtures/confirmed-requirement.mjs`. Production code does not import that
-helper. `.requirements-test.mjs`, the four-grade tool-chain tests, and the host
+`tests/fixtures/confirmed-requirement.mjs`. Production code does not import that
+helper. `tests/requirements.test.mjs`, the four-grade tool-chain tests, and the host
 probe exercise the confirmation lifecycle itself.
 
 ## Current scope

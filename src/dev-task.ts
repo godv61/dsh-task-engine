@@ -73,8 +73,8 @@ import { analysisWorkflow, deliveryContract, deliveryView, isAnalysis, type Dele
 import { executeAnalysisCommand } from './analysis-commands.ts'
 import { assertInsideRoot } from './path-guard.ts'
 import { runMetrics, parentMetrics, unknownMetrics } from './run-observation.ts'
-import { activeDispatch, manageTeamImplementation, startTeamImplementation } from './team-implementation.ts'
-import { ownedTeamWork, releaseTeamWork, syncTeamBoard, teamFileKey, teamParentOperationProblem, teamsEnabled } from './team-delivery.ts'
+import { activeDispatch, assertTeamImplementationScope, manageTeamImplementation, startTeamImplementation } from './team-implementation.ts'
+import { ownedTeamWork, releaseTeamWork, syncTeamBoard, teamParentOperationProblem, teamsEnabled } from './team-delivery.ts'
 import { bindTaskDelivery, executionPathProblem, installDeliveryAccess } from './delivery-access.ts'
 import { invalidateRequirement, requirementConfirmed, requirementSource, requirementsView, taskExecutionProblem, type ClarificationQuestion } from './requirements.ts'
 import { executeRequirementCommand, requirementDocumentProblem, REQUIREMENT_OPERATIONS } from './requirement-commands.ts'
@@ -2889,14 +2889,7 @@ export function registerDevTask(ctx: Context): void {
           if (teamDispatch) {
             if (item.status === 'done' || previous?.status === 'completed' && !resuming)
               throw new Error('此实施项已经执行完成；请验证和验收，或在验收前用 team_resume 明确续跑。')
-            if (execution !== 'spawn' || !plan || plan.boundary !== 'independent' || !plan.delegation_benefit || plan.changes?.length)
-              throw new Error('团队实施需要独立范围、有明确委派收益且仅创建或编辑文件的 spawn 计划。请重排计划，或在所有成员结束后由 Lead 直接实施。')
-            const currentFiles = new Set(plan.files.map(file => teamFileKey(state.root ?? cwd!, file)))
-            for (const other of state.items) {
-              if (other === item || other.status !== 'doing' && !activeDispatch(other.dispatch)) continue
-              if (!other.dispatch?.team || !other.execution_plan || other.execution_plan.files.some(file => currentFiles.has(teamFileKey(state.root ?? cwd!, file))))
-                throw new Error('存在正在处理的直接实施项或重叠文件；请先完成或收取冲突实施项。')
-            }
+            assertTeamImplementationScope(state, item, cwd)
             const binding = bindingsForStage(state.stage, workflow)
             for (const entry of binding?.skills ?? []) {
               if (requiredSkill(entry) && !skillLoadForSession(state, formatResourceRef(entry.skill), session))

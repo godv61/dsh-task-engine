@@ -6,7 +6,7 @@
 
 插件 `0.42.0` 以 DSH `0.2.2-rc.5` 构建，明确保留 `0.2.2-rc.3`、`0.2.2-rc.1`、`0.2.1-rc.3`、`rc.4`、`rc.5`，不自动放行其他预览版。插件 `0.41.0` 只声明支持到 `0.2.2-rc.1`。新宿主使用 Node 24.9.0 或以上；旧宿主保持 Node 22 回归。旧宿主 `0.2.0-rc.2` 保持使用插件 `0.34.1`。本版使用声明式 `@deepseek-ai/dsh-agent-preset` 和宿主子代理服务。不再声明旧 `0.1.x` 宿主兼容；旧版文件预设派生测试在缺少旧宿主包时跳过，不能充当当前声明式预设的验收。
 
-边界修复回归在 `.boundary-fixes-test.mjs` 与 `.repair-test.mjs`：使用真实临时 Git 仓库、文件和 Node 测试进程；子代理返回与 Sonar HTTP 为可控适配器，不代表模型语义审核质量或真实 Sonar 服务验收。包黑盒检查也从安装产物运行这些用例。
+边界修复回归在 `tests/boundary-fixes.test.mjs` 与 `tests/repair.test.mjs`：使用真实临时 Git 仓库、文件和 Node 测试进程；子代理返回与 Sonar HTTP 为可控适配器，不代表模型语义审核质量或真实 Sonar 服务验收。包黑盒检查也从安装产物运行这些用例。
 
 `set_risk` 按冻结的有效配置推导能力，不查自适应流程名是否存在于静态预设表。升级会刷新执行计划中的审核策略、归档旧独立审核、清除逐项/任务接受并重新打开 done 项；已到后续阶段的任务回到实现阶段。实际实现与未变化的测试回执保留。`risk_changes` 记录全部变更与受影响项，`risk_downgrades` 只记录经批准的降级。审核上下文包含当前风险。
 
@@ -59,11 +59,11 @@ npm test
 npm run verify:package
 ```
 
-`verify:package` 将当前 tarball 安装到隔离临时目录，检查可发布入口、客户端注册、包内测试和 CLI 语法。CI 在 Windows 与 Ubuntu 的 Node 24 上构建和验证新宿主；旧宿主 rc.3/rc.4/rc.5 的类型与无密钥预设测试仍在 Node 22 上运行。DSH 契约作业检查全部五个固定标签，最新主线为提示性信号。提交前检查 `git status`，确认没有本机凭据、临时审核文件或生成包进入版本控制。
+测试源码在 `tests/`，公共 SDK 夹具在 `scripts/fixtures/`。`verify:package` 从源码仓库运行，将 tarball 安装到隔离临时目录，验证导出、客户端注册、CLI 语法，并用仓库用例验证安装后的配置、工作流和 Git 钩子。发布包只包含运行产物和用户文档。CI 在 Windows 与 Ubuntu 的 Node 24 上构建和验证新宿主；旧宿主 rc.3/rc.4/rc.5 的类型与无密钥预设测试仍在 Node 22 上运行。DSH 契约作业检查全部六个固定标签，最新主线为提示性信号。提交前检查 `git status`，确认没有本机凭据、临时审核文件或生成包进入版本控制。
 
 ## 当前质量约束
 
-实施任务统一使用 adaptive v2 的 `requirement_review`，必须明确 intent、complexity 及其理由。创建无旧流程回退，项目没有关闭或兼容选项；`taskExecutionProblem` 在工具、原生工具权限及 Git hook 上拒绝缺少新版结构的活动任务。旧记录只读，不迁移；没有流程快照的记录展示历史视图，不执行项目当前 eng.json。需求产物为唯一结构化来源，`prepare_requirement` 生成版本文档，`confirm_requirement` 通过宿主 `userQuestions.ask` 收集实际答复，独立于工具权限 approval；相同且有效的已确认版本返回 `reused: true`，不重复询问。澄清、确认等待不持有任务锁；回复只接受同一来源内容、文档指纹与问题实例。`tools/pre-execute` 与每次 `system-prompt/assemble` 重查文档并双向更新工具展示和执行模式；`tools.guard` 保持同步限制。修改文档会收回权限，精确恢复原文可复用确认，需求修订仍须重新确认。`.requirements-test.mjs` 和真实宿主 keyless preset probe 覆盖此闭环。该机制校验确认来源和版本一致性，不能机械保证需求语义已穷尽。
+实施任务统一使用 adaptive v2 的 `requirement_review`，必须明确 intent、complexity 及其理由。创建无旧流程回退，项目没有关闭或兼容选项；`taskExecutionProblem` 在工具、原生工具权限及 Git hook 上拒绝缺少新版结构的活动任务。旧记录只读，不迁移；没有流程快照的记录展示历史视图，不执行项目当前 eng.json。需求产物为唯一结构化来源，`prepare_requirement` 生成版本文档，`confirm_requirement` 通过宿主 `userQuestions.ask` 收集实际答复，独立于工具权限 approval；相同且有效的已确认版本返回 `reused: true`，不重复询问。澄清、确认等待不持有任务锁；回复只接受同一来源内容、文档指纹与问题实例。`tools/pre-execute` 与每次 `system-prompt/assemble` 重查文档并双向更新工具展示和执行模式；`tools.guard` 保持同步限制。修改文档会收回权限，精确恢复原文可复用确认，需求修订仍须重新确认。`tests/requirements.test.mjs` 和真实宿主 keyless preset probe 覆盖此闭环。该机制校验确认来源和版本一致性，不能机械保证需求语义已穷尽。
 
 需求阶段由 `prepare_requirement` 写最终总结，`write_requirement_material` 写任务目录下的文本材料；后者支持正文或当前绑定且实际加载 Skill 的 HTML 模板数据区渲染，不开放命令执行。材料版本和指纹参与 `requirementSource`，摘要、实际材料与提交钩子共同核对当前批准依据；原生写工具仍受确认门禁限制。写入使用宿主 sandbox 与文件版本 CAS，拒绝越界、链接、未登记文件及人工修改；已生成内容修订需要当前指纹。`retire_requirement_material` 仅停用本期引用，保留原文件及记录，便于替换缺失或过时材料后重新确认。多角色签署、独立的任意 Skill 产物声明不在当前实现范围内；必读门禁不等于任意正文要求已自动验收。见 `docs/testing/requirement-materials.md`。
 
@@ -71,13 +71,13 @@ Skill 的 `loading` 属于阶段挂载，值为 `required` 或 `on-demand`，缺
 
 初始化 `InitResource.whenToUse` 为可选字符串，默认生成提示要求新草案说明适用任务/修改范围，旧草案仍兼容；UI 可编辑，所有严格请求/响应 codec 及进度恢复保留此字段。预览冲突校验、控制器写入与 dev_task 写入共享 `renderInitSkill`，使用时机变化使既有提案哈希失效，且不得覆盖不同的已有文件。初始化元数据与 Skill 强制/按需挂载策略分别保存，不相互推导。
 
-必读门禁通过本任务、本会话的真实成功工具事件及读取记录确认，可跨阶段复用；阶段 evidence 不跨阶段复用。按需项不参与读取、完成凭证及缺失资源门禁，选中后仍返回完整 Skill 与其 Rule。`load_skill detail=true` 显式恢复全文。子代理每次得到自己的必要强制约束，同一审核提示跨阶段去重；按需正文只经目录中的文件路径读取，不自动加入提示，也不允许子代理改写父台账。`.skill-loading-test.mjs` 与执行策略回归覆盖这些行为。
+必读门禁通过本任务、本会话的真实成功工具事件及读取记录确认，可跨阶段复用；阶段 evidence 不跨阶段复用。按需项不参与读取、完成凭证及缺失资源门禁，选中后仍返回完整 Skill 与其 Rule。`load_skill detail=true` 显式恢复全文。子代理每次得到自己的必要强制约束，同一审核提示跨阶段去重；按需正文只经目录中的文件路径读取，不自动加入提示，也不允许子代理改写父台账。`tests/skill-loading.test.mjs` 与执行策略回归覆盖这些行为。
 
 - 任务保存已抽到 `task-store.ts`，所有入口共用沙箱写策略、逻辑 revision 与宿主原子版本意图。执行等待不得持有只读调查批次的任务锁。
 - `delivery-contract.ts` 区分交付意图、运行记录与接受结果；`investigation-runtime.ts` 复用 DSH activation，`run-scheduler.ts` 管理只读依赖与并发。源文件引用通过当前文本、行段和 SHA-256 绑定；不能把结构匹配当作语义正确的证明。
 - `delivery-access.ts` 约束分析主会话及嵌套调用，恢复时读取其会话所属契约；只读子代理沿用受保护预设。动态缺失的搜索工具不会导致预设加载失败，存在的只读工具仍可使用。实施权限不通过修改分析任务获得。
 - 只读调查成功返回与父任务接受分别记录；API AUTH 失败停止后续派发并保留报告，取消后清理失败保持 running、拒绝交付。观测失败不虚构 token 或工具计数，缺失字段保持未知。
-- `.delivery-kernel-test.mjs` 检查自然交付类型、真正的并发与失败隔离、证据拒绝、原子计划、真实验证后的原子验收。`.rc3-runtime-test.mjs` 使用原生宿主工具注册表检查搜索可用与写入拒绝，行为模拟不冒充真实模型性能结果。
+- `tests/delivery-kernel.test.mjs` 检查自然交付类型、真正的并发与失败隔离、证据拒绝、原子计划、真实验证后的原子验收。`tests/rc3-runtime.test.mjs` 使用原生宿主工具注册表检查搜索可用与写入拒绝，行为模拟不冒充真实模型性能结果。
 
 - 本地 Sonar 审核必须先对照参考分支的 Git 差异、项目 `include_paths` 与任务 `files`；漏登文件不得产生“完整审核通过”。
 - `ide-local` 的逐项误报处置只能在当前审核、当前代码指纹上由宿主人工批准；原始告警和结果保留。CI 或上传式服务端 Gate 不接受本地处置。
