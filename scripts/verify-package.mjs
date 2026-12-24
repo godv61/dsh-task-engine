@@ -38,10 +38,10 @@ try {
     artifact.entryCount, artifact.size, artifact.unpackedSize)
 
   writeFileSync(join(temp, 'package.json'), JSON.stringify({ name: 'package-probe', private: true, type: 'module' }))
-  const nativeVersion = manifest.devDependencies['@deepseek-ai/dsh-tool-executor-native']
+  const nativeVersion = manifest.devDependencies['@deepseek-ai/dsh-tool-registry-native']
   console.log('Installing the tarball into a clean consumer directory')
   node([npm, 'install', join(temp, artifact.filename),
-    '@deepseek-ai/dsh-tool-executor-native@' + nativeVersion, '--prefer-offline', '--no-audit', '--no-fund'], temp)
+    '@deepseek-ai/dsh-tool-registry-native@' + nativeVersion, '--prefer-offline', '--no-audit', '--no-fund'], temp)
   const installed = join(temp, 'node_modules', ...manifest.name.split('/'))
 
   writeFileSync(join(temp, 'probe.mjs'), [

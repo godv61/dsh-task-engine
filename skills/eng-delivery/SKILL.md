@@ -6,7 +6,7 @@ whenToUse: 在启用工程化交付会话预设后，开始或继续开发任务
 
 # 工程任务编排
 
-读取 Word 需求材料时，加载宿主 `office` 技能，用 `office_convert`（仅 `input` 和 `format="txt"`）提取，再 `read` 返回的临时 `file`。分析和需求确认阶段允许此受控读取，不需要命令或复制到工作区；需要图像与版式时用 `office_render` 核对页面。服务或权限不足时报告实际未读范围，不为读取需求而创建实施任务，不将同名旧版文本视为本版原件。
+读取 Word 需求材料时，加载宿主 `office` 技能，用 `document_convert`（旧宿主为 `office_convert`，仅 `input` 和 `format="txt"`）提取，再 `read` 返回的临时 `file`。分析和需求确认阶段允许此受控读取，不需要命令或复制到工作区；需要图像与版式时用 `document_render`（旧宿主为 `office_render`）核对页面。服务或权限不足时报告实际未读范围，不为读取需求而创建实施任务，不将同名旧版文本视为本版原件。
 
 先判断交付目标。普通问答直接回答；“查原因、给方案、分析影响”创建 `intent=analysis`（同时写明 `intent_reason`）的调查任务，直接搜索和读取相关源码并及时报告中心发现。用 `submit_analysis` 一次提交 `conclusion`、`proposal`、`limitations`（可为空）及含 `file/start_line/end_line` 的源码位置（行号从 1 开始，由宿主采集原文；若提供 `quote` 则必须精确匹配）；引擎核对当前内容后保存交付，不制造实施项、测试文件或 Sonar 扫描。需要执行命令或修改代码时说明当前分析未覆盖的验证，由用户后续授权的实施任务承接。
 

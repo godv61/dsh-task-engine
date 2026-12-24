@@ -26,13 +26,15 @@ export function apply(ctx){
     const preset=agent.id==='preset-eng-fixture'?'eng':'task-engine-review'
     await ctx.agentPresets.select(agent,preset)
     await agent.ctx.systemPrompt.assemble({scope:agent})
-    const tools=()=>agent.ctx.tools.schemas(agent).map(t=>t.name)
+    const tools=()=>(agent.ctx.tools.schemas?.(agent) ?? agent.ctx.tools.getAll(agent)).map(t=>t.name)
     // All switches happen before a turn starts, through the public registry.
     for(const target of ['standard','eng','task-engine-review','standard',preset]){
       await ctx.agentPresets.select(agent,target)
       const assembled=await agent.ctx.systemPrompt.assemble({scope:agent})
       if(process.env.TASK_ENGINE_PRESET_PTC==='true')assert.equal(assembled.tools.some(t=>t.name==='run_code'),target==='standard',`executor after switch to ${target}`)
-      assert.equal(tools().includes('write'),target==='standard',`switch to ${target}: ${tools()}`)
+      // Under 0.3 PTC the only direct entry is run_code. Older schemas list its bindings.
+      if(target==='standard' && agent.ctx.tools.setRoot)assert.deepEqual(tools(),['run_code'])
+      assert.equal(tools().includes('write'),target==='standard' && !agent.ctx.tools.setRoot,`switch to ${target}: ${tools()}`)
       assert.equal(tools().includes('dev_task'),target==='eng',JSON.stringify({target,tools:tools(),composition:ctx.agentPresets.inspectCompositions(agent.ctx)}))
     }
     let invocation=0
@@ -54,6 +56,16 @@ export function apply(ctx){
       assert.equal(result.isError,false,JSON.stringify(result))
       await agent.ctx.systemPrompt.assemble({scope:agent})
       for(const name of ['dev_task','read','glob','grep'])assert.ok(tools().includes(name),name)
+      if(agent.ctx.tools.setRoot){
+        assert.ok(!tools().includes('document_convert'))
+        const loaded=await invoke('skill',{name:'office'})
+        assert.equal(loaded.isError,false,JSON.stringify(loaded))
+        for(const name of ['document_convert','document_render'])assert.ok(tools().includes(name),name)
+        assert.ok(!tools().includes('document_recalculate'))
+        const denied=await invoke('document_convert',{input:'proof.docx',format:'pdf'})
+        assert.equal(denied.isError,true)
+        assert.match(JSON.stringify(denied),/只读阶段 document_convert/)
+      }
       const accepted=await invoke('dev_task',{operation:'submit_analysis',task_id:'PRESET-PROBE',conclusion:'Fixture source is readable',proposal:'No implementation required',limitations:[],source_evidence:[{file:'proof.txt',start_line:1,end_line:1,quote:'Native'}]})
       assert.equal(accepted.isError,false,JSON.stringify(accepted))
       const state=JSON.parse(readFileSync(join(agent.session.header.cwd,'.dsh/tasks/PRESET-PROBE/task.json'),'utf8'))

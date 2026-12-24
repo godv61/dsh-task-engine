@@ -1,10 +1,9 @@
 // Installed DSH tool registry, scope and prompt assembly; controlled activation/query lifecycle adapters.
 import test from 'node:test'
-import { executeTool, installTestExecutor } from '../scripts/fixtures/tool-runtime.mjs'
+import { executeTool, installTestExecutor, installTestPrompt } from '../scripts/fixtures/tool-runtime.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import { createScope, scopeTarget } from '@deepseek-ai/dsh-scope'
 import ReviewerPolicy from '../lib/reviewer-policy.js'
@@ -17,7 +16,7 @@ import { installPresetExecutor, presentNativeTools } from '../lib/tool-executor-
 function tool(name, execute = async () => 'ok') { return defineTool({ name, description: name, parameters: {},
   output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }, execute }) }
 async function guarded(search = false, announce = true) {
-  const root = new Context(); await root.plugin(SystemPrompt); await root.plugin(ToolRuntime); await installTestExecutor(root); await root.plugin(ReviewerPolicy)
+  const root = new Context(); await installTestPrompt(root); await root.plugin(ToolRuntime); await installTestExecutor(root); await root.plugin(ReviewerPolicy)
   let ctx
   await root.plugin({name:'review-test-owner',inject:['tools','systemPrompt','taskEngineReviewPolicy'],apply(c){ctx=c}})
   ctx.tools.register(tool('subagent_codex')); ctx.tools.register(tool('shell')); ctx.tools.register(tool('write'))
@@ -67,15 +66,15 @@ test('an allowed read cannot use a nested invocation to bypass the reviewer guar
 test('reviewer preset hides inherited global tools while leaving parent tools intact', async () => {
   const f = await guarded()
   try {
-    assert.deepEqual(f.ctx.tools.schemas(f.agent).map(t => t.name).sort(), ['read', 'structured_output'])
-    assert.ok(f.ctx.tools.schemas().some(t => t.name === 'subagent_codex'))
+    assert.deepEqual(f.ctx.tools.getAll(f.agent).map(t => t.name).sort(), ['read', 'structured_output'])
+    assert.ok(f.ctx.tools.getAll().some(t => t.name === 'subagent_codex'))
     const sibling = { id: 'parent-agent', session: { header: { cwd: process.cwd() } } }
     const siblingScope = createScope(f.ctx, sibling)
     sibling.ctx = siblingScope.ctx
     try {
       await f.root.serial(scopeTarget(sibling, sibling), 'agent/created', { agent: sibling })
       await f.ctx.systemPrompt.assemble({ scope: sibling })
-      assert.ok(f.ctx.tools.schemas(sibling).some(t => t.name === 'write'))
+      assert.ok(f.ctx.tools.getAll(sibling).some(t => t.name === 'write'))
       assert.equal(f.ctx.taskEngineReviewPolicy.proof(sibling.id), undefined)
     } finally { await siblingScope.dispose() }
     await f.ctx.systemPrompt.assemble({ scope: f.agent })
@@ -99,7 +98,7 @@ test('read-only reviewer can discover actual paths with native glob/grep and sti
   const f = await guarded(true)
   try {
     await f.ctx.systemPrompt.assemble({ scope: f.agent })
-    assert.deepEqual(f.ctx.tools.schemas(f.agent).map(t => t.name).sort(), ['glob','grep','read','structured_output'])
+    assert.deepEqual(f.ctx.tools.getAll(f.agent).map(t => t.name).sort(), ['glob','grep','read','structured_output'])
     const invoke = name => executeTool(f.ctx,{name,arguments:{},agent:f.agent,signal:new AbortController().signal,callId:name})
     assert.equal((await invoke('grep')).isError,false)
     assert.equal((await invoke('glob')).isError,false)
@@ -157,7 +156,7 @@ test('activation cancellation after publication disposes that exact activation o
 })
 
 test('analysis hides inherited command tools, blocks execution, and restores the implementation surface per agent', async () => {
-  const root=new Context();await root.plugin(SystemPrompt);await root.plugin(ToolRuntime); await installTestExecutor(root)
+  const root=new Context();await installTestPrompt(root);await root.plugin(ToolRuntime); await installTestExecutor(root)
   let ctx
   await root.plugin({name:'delivery-test-owner',inject:['tools','systemPrompt'],apply(c){ctx=c}})
   let writes=0
@@ -169,19 +168,19 @@ test('analysis hides inherited command tools, blocks execution, and restores the
   scope.ctx.tools.register(tool('list_agents'))
   try{
     bindDeliveryIntent(agent,'pending')
-    assert.ok(!ctx.tools.schemas(agent).some(t => t.name === 'read' || t.name === 'shell'))
+    assert.ok(!ctx.tools.getAll(agent).some(t => t.name === 'read' || t.name === 'shell'))
     assert.equal(executionPathProblem(scope.ctx, agent, 'implementation', { needsCommit: true }), undefined)
     bindDeliveryIntent(agent,'analysis')
-    assert.ok(ctx.tools.schemas(agent).some(t => t.name === 'list_agents'))
-    assert.ok(!ctx.tools.schemas(agent).some(t => t.name === 'shell'))
-    assert.ok(ctx.tools.schemas().some(t=>t.name==='shell'))
+    assert.ok(ctx.tools.getAll(agent).some(t => t.name === 'list_agents'))
+    assert.ok(!ctx.tools.getAll(agent).some(t => t.name === 'shell'))
+    assert.ok(ctx.tools.getAll().some(t=>t.name==='shell'))
     const invoke=name=>executeTool(ctx,{name,arguments:{},agent,signal:new AbortController().signal,callId:name})
     assert.equal((await invoke('shell')).isError,true);assert.equal(writes,0)
-    bindDeliveryIntent(agent,'implementation');assert.ok(ctx.tools.schemas(agent).some(t=>t.name==='shell'))
+    bindDeliveryIntent(agent,'implementation');assert.ok(ctx.tools.getAll(agent).some(t=>t.name==='shell'))
     assert.equal((await invoke('shell')).isError,false);assert.equal(writes,1)
     assert.equal((await invoke('subagent')).isError,true)
     for (const name of ['spawn_teammate', 'send_message']) {
-      assert.ok(ctx.tools.schemas(agent).some(t => t.name === name))
+      assert.ok(ctx.tools.getAll(agent).some(t => t.name === name))
       assert.equal((await invoke(name)).isError, true)
     }
     assert.equal(delegated, 0)

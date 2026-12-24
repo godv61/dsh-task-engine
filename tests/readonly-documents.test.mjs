@@ -8,13 +8,12 @@ import { join, resolve, dirname, basename } from 'node:path'
 import { crc32 } from 'node:zlib'
 import { createHash } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
-import * as ToolOffice from '@deepseek-ai/dsh-tool-office'
+import * as ToolOffice from '@deepseek-ai/dsh-tool-document'
 import { OfficeKitError } from '@deepseek-ai/dsh-office-kit'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import { executeTool, installTestExecutor } from '../scripts/fixtures/tool-runtime.mjs'
+import { executeTool, installTestExecutor, installTestPrompt } from '../scripts/fixtures/tool-runtime.mjs'
 import { bindDeliveryIntent, installDeliveryAccess, analysisAccessProblem } from '../lib/delivery-access.js'
 
 const text = '需求范围：审批与退回。\n表格字段：角色、部门、状态。\n'
@@ -45,8 +44,8 @@ async function fixture(t, mode='analysis', options={}) {
   const source=join(cwd,'需求 V5.docx');writeFileSync(source,docx())
   const before=hash(readFileSync(source)), root=new Context()
   t.after(async()=>{ await root.fiber.dispose();assert.equal(dirname(realpathSync(temp)),realpathSync(tmpdir()));assert.ok(basename(temp).startsWith('task-office-'));rmSync(temp,{recursive:true,force:true}) })
-  await root.plugin(SystemPrompt);await root.plugin(ToolRuntime);await installTestExecutor(root);await root.plugin(SkillRegistry)
-  root.provide('workingDirectory',{ensure:async()=>cwd});root.provide('agents',{get:()=>undefined})
+  await installTestPrompt(root);await root.plugin(ToolRuntime);await installTestExecutor(root);await root.plugin(SkillRegistry)
+  root.provide('workingDirectory',{ensure:async()=>cwd});root.provide('agents',{get:()=>undefined,list:()=>[]})
   let allowed=true, converted=0, rendered=0, commands=0, mutations=0
   const inputAccess=path=>{if(!allowed&&path===source)throw Error('fixture source read denied')}
   root.provide('fs',{
@@ -65,7 +64,7 @@ async function fixture(t, mode='analysis', options={}) {
   if (!options.missingKit) root.provide('officeKit',{
     outputDirectory:output,
     convertTo:async request=>{converted++;if(options.unavailable)throw new OfficeKitError('unavailable','fixture converter offline');const bytes=(await request.source.read(new AbortController().signal,100000)).bytes;assert.equal(hash(bytes),before);const path=join(output,request.output.name);writeFileSync(path,text);return{path,bytes:Buffer.byteLength(text),missingFonts:[]}},
-    renderImages:async request=>{rendered++;await request.source.read(new AbortController().signal,100000);return{images:[{png,width:1,height:1,page:1}],pageCount:1,dpi:144,missingFonts:[]}},
+    renderImages:async request=>{rendered++;await request.source.read(new AbortController().signal,100000);return{images:[{png,width:1,height:1,page:1}],pageCount:1,renderer:'libreoffice',dpi:144,missingFonts:[]}},
     recalculate:async()=>{mutations++;throw Error('recalculate must not execute')},
   })
   await root.plugin(ToolOffice)
@@ -81,8 +80,7 @@ async function fixture(t, mode='analysis', options={}) {
   let call=0
   const invoke=async(name,args={})=>{
     const signal=new AbortController().signal
-    const toolSet=await root.tools.resolve({agent,modelSelection:{provider:'fixture',model:'vision'},signal})
-    try{return await executeTool(root,{name,arguments:args,agent,signal,callId:'office-'+(++call),toolSet})}finally{toolSet.dispose()}
+    return executeTool(root,{name,arguments:args,agent,signal,callId:'office-'+(++call)})
   }
   return{root,agent,scope,cwd,source,output,before,invoke,activate:()=>invoke('skill',{name:'office'}),
     get counts(){return{converted,rendered,commands,mutations}},denySource(){allowed=false},
@@ -92,9 +90,9 @@ const content=r=>(r.content??[]).filter(c=>c.type==='text').map(c=>c.text).join(
 
 for(const mode of ['analysis','requirements','history'])test(`${mode}: Office activates after the guard, extracts text and reads host temp output without workspace writes`,async t=>{
   const f=await fixture(t,mode)
-  assert.equal((await f.invoke('office_convert',{input:f.source,format:'txt'})).isError,true)
+  assert.equal((await f.invoke('document_convert',{input:f.source,format:'txt'})).isError,true)
   assert.equal((await f.activate()).isError,false)
-  const result=await f.invoke('office_convert',{input:f.source,format:'txt'})
+  const result=await f.invoke('document_convert',{input:f.source,format:'txt'})
   assert.equal(result.isError,false,content(result))
   const read=await f.invoke('read',{path:join(f.output,'需求 V5.txt')})
   assert.equal(read.isError,false);assert.equal(content(read),text)
@@ -105,36 +103,36 @@ for(const mode of ['analysis','requirements','history'])test(`${mode}: Office ac
 
 test('read-only Office previews work while non-text exports, recalculation and native mutations stay blocked',async t=>{
   const f=await fixture(t);await f.activate()
-  const preview=await f.invoke('office_render',{input:f.source,pages:[1]})
+  const preview=await f.invoke('document_render',{input:f.source,pages:[1]})
   assert.equal(preview.isError,false,content(preview))
   for(const args of [{input:f.source,format:'pdf'},{input:f.source,format:'docx'},{input:'book.xlsx',format:'txt'},{input:f.source,format:'txt',output:'app.js'},{input:f.source,format:'txt',sheet:'Sheet1'}]) {
-    const result=await f.invoke('office_convert',args);assert.equal(result.isError,true);assert.match(content(result),/只读阶段 office_convert/)
+    const result=await f.invoke('document_convert',args);assert.equal(result.isError,true);assert.match(content(result),/只读阶段 document_convert/)
   }
-  for(const name of ['pwsh','write','edit','office_recalculate'])assert.equal((await f.invoke(name,name==='office_recalculate'?{input:'book.xlsx',format:'xlsx'}:{})).isError,true)
+  for(const name of ['pwsh','write','edit','document_recalculate'])assert.equal((await f.invoke(name,name==='document_recalculate'?{input:'book.xlsx',format:'xlsx'}:{})).isError,true)
   assert.deepEqual(f.counts,{converted:0,rendered:1,commands:0,mutations:0});f.unchanged()
 })
 
 test('source permissions and converter outages are preserved as errors, not successful reads',async t=>{
   const denied=await fixture(t);await denied.activate();denied.denySource()
-  const r=await denied.invoke('office_convert',{input:denied.source,format:'txt'})
+  const r=await denied.invoke('document_convert',{input:denied.source,format:'txt'})
   assert.equal(r.isError,true);assert.match(content(r),/source read denied/);assert.equal(denied.counts.converted,0)
   const offline=await fixture(t,'analysis',{unavailable:true});await offline.activate()
-  const failure=await offline.invoke('office_convert',{input:offline.source,format:'txt'})
+  const failure=await offline.invoke('document_convert',{input:offline.source,format:'txt'})
   assert.equal(failure.isError,true);assert.match(content(failure),/fixture converter offline/);offline.unchanged()
   const absent=await fixture(t,'analysis',{missingKit:true});await absent.activate()
-  const missing=await absent.invoke('office_convert',{input:absent.source,format:'txt'})
+  const missing=await absent.invoke('document_convert',{input:absent.source,format:'txt'})
   assert.equal(missing.isError,true);assert.match(content(missing),/converter is unavailable/);assert.equal(absent.counts.converted,0)
 })
 
 test('pending mode still requires task selection and implementation restores the broader Office surface',async t=>{
   const f=await fixture(t,'pending');await f.activate()
-  assert.equal((await f.invoke('office_convert',{input:f.source,format:'txt'})).isError,true);assert.equal(f.counts.converted,0)
+  assert.equal((await f.invoke('document_convert',{input:f.source,format:'txt'})).isError,true);assert.equal(f.counts.converted,0)
   bindDeliveryIntent(f.agent,'requirements')
-  assert.ok(analysisAccessProblem(f.agent,'office_convert',{input:f.source,format:'pdf'}))
+  assert.ok(analysisAccessProblem(f.agent,'document_convert',{input:f.source,format:'pdf'}))
   bindDeliveryIntent(f.agent,'implementation')
-  assert.equal(analysisAccessProblem(f.agent,'office_convert',{input:f.source,format:'pdf'}),undefined)
-  assert.ok(f.root.tools.schemas(f.agent).some(t=>t.name==='pwsh'))
-  assert.equal((await f.invoke('office_convert',{input:f.source,format:'pdf'})).isError,false)
+  assert.equal(analysisAccessProblem(f.agent,'document_convert',{input:f.source,format:'pdf'}),undefined)
+  assert.ok(f.root.tools.getAll(f.agent).some(t=>t.name==='pwsh'))
+  assert.equal((await f.invoke('document_convert',{input:f.source,format:'pdf'})).isError,false)
   bindDeliveryIntent(f.agent,undefined)
   const prompt=await f.root.systemPrompt.assemble({scope:f.agent})
   assert.ok(!prompt.sections.some(s=>s.name==='task-engine:document-reading'&&s.text.trim()))
@@ -142,9 +140,9 @@ test('pending mode still requires task selection and implementation restores the
 
 test('scope-local Office calls cannot bypass read-only argument validation',async t=>{
   const f=await fixture(t,'requirements');let calls=0
-  f.scope.ctx.tools.register(defineTool({name:'office_convert',description:'Scoped conversion',parameters:{input:{type:'string',required:true},format:{type:'string',required:true}},
+  f.scope.ctx.tools.register(defineTool({name:'document_convert',description:'Scoped conversion',parameters:{input:{type:'string',required:true},format:{type:'string',required:true}},
     output:{schema:{type:'string'},render:(_a,v)=>[{type:'text',text:v}]},execute:async()=>{calls++;return'scoped output'}}))
-  assert.ok(f.root.tools.schemas(f.agent).some(t=>t.name==='office_convert'))
-  const denied=await f.invoke('office_convert',{input:f.source,format:'pdf'})
-  assert.equal(denied.isError,true);assert.match(content(denied),/只读阶段 office_convert/);assert.equal(calls,0)
+  assert.ok(f.root.tools.getAll(f.agent).some(t=>t.name==='document_convert'))
+  const denied=await f.invoke('document_convert',{input:f.source,format:'pdf'})
+  assert.equal(denied.isError,true);assert.match(content(denied),/只读阶段 document_convert/);assert.equal(calls,0)
 })

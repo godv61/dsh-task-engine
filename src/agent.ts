@@ -9,6 +9,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { installDocumentTools } from './delivery-access.ts'
 import { registerDevTask } from './dev-task.ts'
 import { registerShippedSkills } from './shipped-skills.ts'
 import { installPresetExecutor } from './tool-executor-compat.ts'
@@ -18,6 +19,7 @@ export const inject = ['tools', 'fs']
 
 export async function apply(ctx: Context): Promise<void> {
   await installPresetExecutor(ctx)
+  await installDocumentTools(ctx)
   registerDevTask(ctx)
   registerShippedSkills(ctx)
 }

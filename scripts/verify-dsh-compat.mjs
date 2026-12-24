@@ -140,8 +140,10 @@ const hostTools = packages.get('@deepseek-ai/dsh-tools')
 const toolTypes = hostTools && [join(hostTools.path, 'src', 'index.ts'), join(hostTools.path, 'lib', 'types', 'index.d.ts')].find(existsSync)
 const api = toolTypes ? readFileSync(toolTypes, 'utf8') : ''
 check('host has scoped restrictions and execution guards', /\brestrict\(/u.test(api) && /\bguard\(/u.test(api))
-check('host exposes a supported executor API', /\bpresentAs\(/u.test(api) || /\bsetExecutor\(/u.test(api))
-if (!/\bpresentAs\(/u.test(api)) check('host ships the public native executor', packages.has('@deepseek-ai/dsh-tool-executor-native'))
+const registry = /\bsetRoot\(/u.test(api) && /\bgetAll\(/u.test(api)
+check('host exposes a supported executor API', registry || /\bpresentAs\(/u.test(api) || /\bsetExecutor\(/u.test(api))
+if (registry) check('host ships the native registry and document tools', packages.has('@deepseek-ai/dsh-tool-registry-native') && packages.has('@deepseek-ai/dsh-tool-document'))
+else if (!/\bpresentAs\(/u.test(api)) check('host ships the public native executor', packages.has('@deepseek-ai/dsh-tool-executor-native'))
 if (!/\bpresentAs\(/u.test(api)) for (const file of ['delivery-access', 'reviewer']) {
   const implementation = readFileSync(join(pluginRoot, 'lib', `${file}.js`), 'utf8')
   check(`${file} uses the executor compatibility layer`, !/\.presentAs\(/u.test(implementation))

@@ -8,7 +8,8 @@ import { spawnSync } from 'node:child_process'
 
 const manifest=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'))
 const hostVersion=process.env.TASK_ENGINE_DSH_VERSION??manifest.devDependencies['@deepseek-ai/dsh-typert-protocol']
-const team=hostVersion==='0.2.2-rc.5'
+const registry=hostVersion==='0.3.0-rc.5'
+const team=registry||hostVersion==='0.2.2-rc.5'
 const supported=manifest.peerDependencies['@deepseek-ai/dsh-typert-protocol'].split('||').map(version=>version.trim())
 assert.ok(supported.includes(hostVersion)||hostVersion===manifest.devDependencies['@deepseek-ai/dsh-typert-protocol'],`DSH ${hostVersion} is neither supported nor the pinned development candidate`)
 
@@ -94,14 +95,18 @@ if(existsSync(join(sourceRoot,'src'))){
 const probe=join(root,'probe.mjs'),proof=join(root,'proof.json')
 copyFileSync(new URL('./fixtures/preset-probe.mjs',import.meta.url),probe)
 copyFileSync(new URL('./fixtures/tool-runtime.mjs',import.meta.url),join(root,'tool-runtime.mjs'))
-const activation=['0.2.2-rc.1','0.2.2-rc.3','0.2.2-rc.5'].includes(hostVersion)
+const activation=registry||['0.2.2-rc.1','0.2.2-rc.3','0.2.2-rc.5'].includes(hostVersion)
 if(activation)copyFileSync(new URL('./fixtures/activation-probe.mjs',import.meta.url),join(root,'activation-probe.mjs'))
 const overlay=join(root,'probe.patch.yml')
 // Exercise a PTC deployment ancestor on the new host; the engine presets must
 // select native execution without changing the deployment or sibling Agents.
 const ptc=activation
+// Web supplies documents in the standard preset only. Exercise eng without
+// the SDK profile's global document provider, which would mask a missing mount.
+const documents=registry?'- id: tool-document\n  disabled: true\n':''
+const provider=registry?'tool-registry':'tool-executor'
 if(team)copyFileSync(new URL('./fixtures/team-probe.mjs',import.meta.url),join(root,'team-probe.mjs'))
-writeFileSync(overlay,`${ptc?'- id: tool-executor-native\n  disabled: true\n- id: tool-executor-ptc\n  disabled: false\n':''}${activation?'- id: agent-default-model\n  config: { provider: activation-fixture, model: offline }\n':''}- insert:
+writeFileSync(overlay,`${documents}${ptc?`- id: ${provider}-native\n  disabled: true\n- id: ${provider}-ptc\n  disabled: false\n`:''}${activation?'- id: agent-default-model\n  config: { provider: activation-fixture, model: offline }\n':''}- insert:
     - id: preset-registry
       name: '@deepseek-ai/dsh-agent-preset-registry'
       config: { default: standard }

@@ -3,8 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { LlmAdapter, ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
-import { executeTool } from './tool-runtime.mjs'
+import { executeTool, installTestExecutor } from './tool-runtime.mjs'
 
 export const name = 'task-engine-keyless-team-probe'
 export const inject = ['llm', 'agentPresets', 'subagents', 'agentTeams', 'tools']
@@ -101,10 +100,10 @@ export function apply(ctx) {
       const logged = name === 'dev_task' && args.operation === 'load_skill'
       const call = logged ? agent.session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: JSON.stringify(args) }) : undefined
       const signal = AbortSignal.timeout(15000)
-      const toolSet = await agent.ctx.tools.resolve({ agent, signal, modelSelection: agent.model.current() })
+      const toolSet = await agent.ctx.tools.resolve?.({ agent, signal, modelSelection: agent.model.current() })
       let result
       try { result = await executeTool(agent.ctx, { name, arguments: args, agent, signal, callId, toolSet }) }
-      finally { toolSet.dispose() }
+      finally { toolSet?.dispose() }
       if (call) agent.session.append('tool/result', { turn: 1, step: 1,
         message: createToolResultMessage({ callId, content: result.content, isError: result.isError }) },
       { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
@@ -232,7 +231,7 @@ export function apply(ctx) {
     for (const marker of ['TEAM_A', 'TEAM_B', 'TEAM_RESUME', 'TEAM_CANCEL']) assert.ok(turnsAtMax.has(marker), marker)
     const standard = await agent.ctx.systemPrompt.assemble({ agent, scope: agent })
     assert.match(JSON.stringify(standard.sections), /Task readiness never starts an owner/)
-    agent.ctx.tools.setExecutor(new NativeToolExecutor(agent.ctx))
+    await installTestExecutor(agent.ctx)
     const native = await invoke('team_task_create', { subject: 'Standard Team fixture', description: 'Native board mutation in standard' })
     assert.equal(native.isError, false, native.text)
     writeFileSync(process.env.TASK_ENGINE_TEAM_PROBE_RESULT, JSON.stringify({ external_model_calls: 0, scripted_calls: scriptedCalls,

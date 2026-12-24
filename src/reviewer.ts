@@ -4,7 +4,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { REVIEW_PRESET, REVIEW_TOOLS } from './reviewer-spec.ts'
 import type {} from './reviewer-policy.ts'
-import { installPresetExecutor, presentNativeTools } from './tool-executor-compat.ts'
+import { installPresetExecutor, presentNativeTools, toolNames } from './tool-executor-compat.ts'
 import { createScope, type Scope } from '@deepseek-ai/dsh-scope'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 
@@ -13,7 +13,7 @@ export const inject = ['tools', 'systemPrompt', 'taskEngineReviewPolicy']
 /** Install restrictions on the Agent, where preset tools are inherited and result capture is local. */
 function installGuard(ctx: Context, agent: Agent): void {
   presentNativeTools(ctx)
-  const available = new Set(ctx.tools.schemas(agent).map(tool => tool.name))
+  const available = new Set(toolNames(ctx, agent) ?? [])
   ctx.tools.restrict({ allow: ['read', 'glob', 'grep'].filter(name => available.has(name)) })
   ctx.tools.guard(exec => (REVIEW_TOOLS as readonly string[]).includes(exec.name) ? undefined : 'Task reviewer is read-only; only read, glob, grep and structured_output are permitted')
 }
@@ -52,7 +52,7 @@ export async function apply(ctx: Context): Promise<void> {
     // A listener installed during this assembly is absent from its middleware
     // snapshot. Record here so the first assembly also proves the actual view.
     if (agent?.ctx) ctx.taskEngineReviewPolicy.record({ version: 1, preset: REVIEW_PRESET,
-      child_id: agent.id, tools: ctx.tools.schemas(agent).map(tool => tool.name) })
+      child_id: agent.id, tools: toolNames(ctx, agent) ?? [] })
     return assembly
   })
 }

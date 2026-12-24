@@ -9,7 +9,7 @@ import { requirementDocumentProblem } from './requirement-commands.ts'
 import { loadTask } from './task-store.ts'
 import { commandName, commandWords } from './command-words.ts'
 import { resolve } from 'node:path'
-import { presentNativeTools } from './tool-executor-compat.ts'
+import { presentNativeTools, toolNames, usesRegistry } from './tool-executor-compat.ts'
 import { teamsEnabled } from './team-delivery.ts'
 import { executionCapabilities } from './execution-plan.ts'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -20,7 +20,18 @@ const requirementChecks = new WeakMap<object, () => Promise<string | undefined>>
 const presentationUndo = new WeakMap<object, () => void>()
 const unrestrictedTools = new WeakMap<object, ReadonlySet<string>>()
 const plannedCommands = new WeakMap<object, { task: string; root?: string; groups: { id: string; words: string[] }[] }>()
-const readTools = new Set(['read', 'glob', 'grep', 'skill', 'working_directory', 'ask_user_question', 'dev_task', 'structured_output', 'list_agents', 'team_task_list', 'team_task_get', 'office_convert', 'office_render'])
+// In 0.3 Web the document provider moved into the standard preset. Mount
+// it in eng too. It registers the names now but exposes them only after skill.
+const documentScopes = new WeakSet<object>()
+export async function installDocumentTools(ctx: Context): Promise<void> {
+  if (!usesRegistry(ctx)) return
+  const scope = hostScope.scopeOf(ctx)
+  if (!scope) throw new Error('Document tools require a preset scope')
+  await ctx.plugin(await import('@deepseek-ai/dsh-tool-document'))
+  documentScopes.add(scope)
+  ctx.effect(() => () => { documentScopes.delete(scope) })
+}
+const readTools = new Set(['read', 'glob', 'grep', 'skill', 'working_directory', 'ask_user_question', 'dev_task', 'structured_output', 'list_agents', 'team_task_list', 'team_task_get', 'office_convert', 'office_render', 'document_convert', 'document_render'])
 const entryTools = new Set(['dev_task', 'working_directory', 'skill', 'ask_user_question'])
 const commandTools = ['pwsh', 'powershell', 'bash', 'sh', 'shell', 'terminal', 'exec_command']
 /** Host conversion preserves the input and writes only to its private output store.
@@ -28,12 +39,12 @@ const commandTools = ['pwsh', 'powershell', 'bash', 'sh', 'shell', 'terminal', '
  * Validate execution arguments too: scoped/nested calls can remain visible.
  */
 function documentReadProblem(name: string, args: unknown): string | undefined {
-  if (name !== 'office_convert') return undefined
+  if (name !== 'office_convert' && name !== 'document_convert') return undefined
   const input = args as { input?: unknown; format?: unknown } | null | undefined
   if (input && typeof input === 'object' && !Array.isArray(input)
     && input.format === 'txt' && typeof input.input === 'string' && /\.(?:docx?|odt)$/iu.test(input.input)
     && Object.keys(input).every(key => key === 'input' || key === 'format')) return undefined
-  return '只读阶段 office_convert 仅允许 input 为 .doc/.docx/.odt 文档、format="txt"，不接受其他参数；用 read 读取返回的临时 file，无需终端复制。其他导出和重算仍需按任务权限执行。'
+  return `只读阶段 ${name} 仅允许 input 为 .doc/.docx/.odt 文档、format="txt"，不接受其他参数；用 read 读取返回的临时 file，无需终端复制。其他导出和重算仍需按任务权限执行。`
 }
 export function untrackedDelegationProblem(name: string): string | undefined {
   return /^(?:spawn_teammate$|subagent(?:_|$)|send_message$|interrupt_agent$|team_task_(?:create|update)$|workflow(?:_|$)|ralph(?:_|$))/u.test(name)
@@ -45,19 +56,25 @@ export function bindDeliveryIntent(agent: object | undefined, intent: AccessMode
   const context = (agent as Agent).ctx
   if (modes.get(agent) !== intent) { presentationUndo.get(agent)?.(); presentationUndo.delete(agent) }
   if (!intent) unrestrictedTools.delete(agent)
-  else if (!presentationUndo.has(agent) && typeof context?.tools?.schemas === 'function') {
+  else if (!presentationUndo.has(agent) && context?.tools) {
     // Read the preset inventory before applying our own intent restriction.
-    unrestrictedTools.set(agent, new Set(context.tools.schemas(agent as Agent).map(tool => tool.name)))
+    const names = toolNames(context, agent)
+    if (names) unrestrictedTools.set(agent, new Set(names))
   }
   if ((intent === 'analysis' || intent === 'pending' || intent === 'requirements' || intent === 'history') && !presentationUndo.has(agent) && context?.tools) {
     const restorePresentation = presentNativeTools(context)
-    const available = new Set(context.tools.schemas(agent as Agent).map(tool => tool.name))
+    const available = new Set(toolNames(context, agent))
     const parentOf = (hostScope as { scopeParentOf?: (scope: object) => object | undefined }).scopeParentOf
     // The host only masks inherited registrations. Agent-local Teams tools are
     // checked at execution, even if their schemas remain visible in that scope.
-    const inherited = new Set(context.tools.schemas(parentOf?.(agent)).map(tool => tool.name))
+    const parent = parentOf?.(agent)
+    const inherited = new Set(toolNames(context, parent))
+    // A restriction snapshots allowed names, while the host activates these
+    // two definitions later, for just the Agent that loaded the office skill.
+    const hasDocuments = parent ? documentScopes.has(parent) : inherited.has('document_convert')
     const restoreTools = context.tools.restrict({ allow: [...(intent === 'pending' ? entryTools : readTools)]
-      .filter(name => available.has(name) && inherited.has(name)) })
+      .filter(name => (available.has(name) && inherited.has(name))
+        || (hasDocuments && (name === 'document_convert' || name === 'document_render'))) })
     presentationUndo.set(agent, () => { restoreTools(); restorePresentation() })
   }
   else if (intent !== 'analysis' && intent !== 'pending' && intent !== 'requirements' && intent !== 'history') { presentationUndo.get(agent)?.(); presentationUndo.delete(agent) }
@@ -69,9 +86,9 @@ export function bindDeliveryIntent(agent: object | undefined, intent: AccessMode
 export function executionPathProblem(ctx: Context, agent: Agent | undefined, intent: DeliveryIntent,
   options: { mainOnly?: boolean; needsCommit?: boolean } = {}): string | undefined {
   if (!agent) return undefined
-  const available = unrestrictedTools.get(agent)
-    ?? (typeof ctx.tools.schemas === 'function' ? new Set(ctx.tools.schemas(agent).map(tool => tool.name)) : undefined)
-  if (!available) return undefined
+  const inventory = unrestrictedTools.get(agent) ?? toolNames(ctx, agent)
+  if (!inventory) return undefined
+  const available = new Set(inventory)
   const terminal = commandTools.some(name => available.has(name))
   const canRead = available.has('read') || available.has('grep')
   const direct = intent === 'analysis' ? canRead : terminal || canRead && (available.has('edit') || available.has('write'))
@@ -145,16 +162,17 @@ export function analysisAccessProblem(agent: object | undefined, name: string, a
     && !['analysis', 'implementation'].includes((args as { intent?: string }).intent ?? '')) return '当前处于需求确认阶段，新任务必须明确 intent=analysis|implementation，不能退回旧调用绕过确认'
   const metadataSafe = name !== 'dev_task' || ['status', 'config', 'assess', 'create', 'delegate', 'submit_analysis', 'recover_analysis', 'complete'].includes(operation ?? '')
   return agent && modes.get(agent) === 'analysis' && (!readTools.has(name) || !metadataSafe)
-    ? 'This task is analysis-only. Use read/glob/grep and submit source evidence. For Word documents load office, use office_convert(input, format="txt"), then read the returned temporary file; office_render can inspect pages. Implementation or command side effects require a separately authorized implementation task.' : undefined
+    ? 'This task is analysis-only. Use read/glob/grep and submit source evidence. For Word documents load office, call document_convert(input, format="txt") or its older name office_convert, then read the returned temporary file; document_render (older hosts: office_render) can inspect pages. Implementation or command side effects require a separately authorized implementation task.' : undefined
 }
 export function installDeliveryAccess(ctx: Context, restore: (agent: Agent) => Promise<TaskState | undefined>): void {
+  const documentTool = usesRegistry(ctx) ? 'document' : 'office'
   ctx.get('systemPrompt')?.section({ name: 'task-engine:document-reading', order: 900, text: ({ scope }) => {
     const mode = scope && modes.get(scope)
     return mode === 'analysis' || mode === 'requirements' || mode === 'history'
-      ? '当前为只读阶段。Word 原件请加载 office 技能，调用 office_convert，仅传 input 与 format="txt"，再 read 返回的临时 file。office_render 可查看页面；TXT 不覆盖图片和版式。临时转换不改原件或业务文件；不要按转换工具的通用交付提示执行 shell 复制，也不要为读取文档新建实施任务。需求未确认时写入与终端暂时隐藏，不代表会话永久缺少实施工具。转换服务不可用或无读取权限时如实报告未读范围，不冒称已读。'
+      ? `当前为只读阶段。Word 原件请加载 office 技能，调用 ${documentTool}_convert，仅传 input 与 format="txt"，再 read 返回的临时 file。${documentTool}_render 可查看页面；TXT 不覆盖图片和版式。临时转换不改原件或业务文件；不要按转换工具的通用交付提示执行 shell 复制，也不要为读取文档新建实施任务。需求未确认时写入与终端暂时隐藏，不代表会话永久缺少实施工具。转换服务不可用或无读取权限时如实报告未读范围，不冒称已读。`
       : ''
   } })
-  const aliases = ctx.tools.schemas?.().filter(tool => untrackedDelegationProblem(tool.name)).map(tool => tool.name) ?? []
+  const aliases = toolNames(ctx)?.filter(untrackedDelegationProblem) ?? []
   if (aliases.length) ctx.tools.restrict?.({ deny: aliases })
   ctx.tools.guard?.(exec => untrackedDelegationProblem(exec.name) ?? analysisAccessProblem(exec.agent, exec.name, exec.arguments)
     ?? nativeVerificationProblem(exec.agent, exec.name, exec.arguments))
