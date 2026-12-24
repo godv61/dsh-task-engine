@@ -13,8 +13,8 @@ import { Button, MarkdownText, StateDot } from '@deepseek-ai/dsh-client-ui-primi
 import { styles } from './styles.ts'
 import { describeError } from './shared.ts'
 import type { InitDraft, InitView, TaskEngineRemote } from './TaskEngineSection.tsx'
-import type { CodeGraphState, ProjectInitPreview, ProjectInitPromptView } from './TaskEngineSection.tsx'
-import { projectInitSteps, projectMetaSkillTargets, type InitGraphQueryRecord, type InitReadRecord, type InitResource } from '../project-init.ts'
+import type { ProjectInitPreview, ProjectInitPromptView } from './TaskEngineSection.tsx'
+import { projectInitSteps, projectMetaSkillTargets, type InitReadRecord, type InitResource } from '../project-init.ts'
 import { firstPendingStep, initGenerationQueue, preserveInitGenerationId, restoreInitProgress, type InitProgress } from '../init-progress.ts'
 import { META_STAGES } from '../adaptive.ts'
 import { DEFAULT_INIT_TIMEOUT_MINUTES, initTimeBudget } from '../init-timeout.ts'
@@ -33,7 +33,7 @@ const card: CSSProperties = {
 }
 
 interface InitPromptDraft { baseline: string; system: string; user: string; step: string }
-interface StepEvidence { target: string; prompt: string; paths: string[]; edited?: boolean; reads?: InitReadRecord[]; graph_queries?: InitGraphQueryRecord[]; refresh_prompt?: boolean }
+interface StepEvidence { target: string; prompt: string; paths: string[]; edited?: boolean; reads?: InitReadRecord[]; refresh_prompt?: boolean }
 
 function progressKey(workspace: string): string { return `dsh-task-engine:init-draft:${workspace}` }
 function promptKey(workspace: string): string { return `dsh-task-engine:init-prompts:${workspace}` }
@@ -69,7 +69,7 @@ function readEvidenceDrafts(workspace: string, plan: ProjectInitPromptView): Rec
     for (const step of plan.inventory.suggestions) {
       const entry = saved.entries?.[step.name]
       // Refresh old automatic excerpts, preserving any deliberate user edits and all resource drafts.
-      if (saved.format_version !== 4 && !entry?.edited) {
+      if (saved.format_version !== 5 && !entry?.edited) {
         if (entry?.reads?.length) entries[step.name] = { ...entry, refresh_prompt: true }
         continue
       }
@@ -81,7 +81,7 @@ function readEvidenceDrafts(workspace: string, plan: ProjectInitPromptView): Rec
 }
 function writeEvidenceDrafts(workspace: string, plan: ProjectInitPromptView, entries: Record<string, StepEvidence>): void {
   try { window.localStorage.setItem(evidenceKey(workspace), JSON.stringify({
-    baseline: progressFingerprint(plan, plan.system_prompt, plan.user_prompt, plan.step_prompt), format_version: 4, entries,
+    baseline: progressFingerprint(plan, plan.system_prompt, plan.user_prompt, plan.step_prompt), format_version: 5, entries,
   })) } catch { /* optional browser checkpoint */ }
 }
 function readPromptDraft(workspace: string, plan: ProjectInitPromptView): InitPromptDraft | null {
@@ -132,9 +132,6 @@ export function InitPanel({ workspace, remote, onBusyChange }: {
   const [evidenceDrafts, setEvidenceDrafts] = useState<Record<string, StepEvidence>>({})
   const [stepEvidenceMessage, setStepEvidenceMessage] = useState('')
   const [promptDirty, setPromptDirty] = useState(false)
-  const [graphState, setGraphState] = useState<CodeGraphState | null>(null)
-  const [graphBusy, setGraphBusy] = useState(false)
-  const [graphMessage, setGraphMessage] = useState('')
 
   const saveProgress = (resources = projectResources, completed = completedSteps, selectedIndex = projectStepIndex,
     errors = stepErrors, generationId?: string, prompts = [systemPrompt, userPrompt, stepPrompt]): void => {
@@ -147,8 +144,8 @@ export function InitPanel({ workspace, remote, onBusyChange }: {
       ...(generationId ? { generation_id: generationId } : {}) })
   }
 
-  useEffect(() => { onBusyChange(generating || projectBusy || planBusy || graphBusy) },
-    [onBusyChange, generating, projectBusy, planBusy, graphBusy])
+  useEffect(() => { onBusyChange(generating || projectBusy || planBusy) },
+    [onBusyChange, generating, projectBusy, planBusy])
   useEffect(() => () => { onBusyChange(false) }, [onBusyChange])
 
   useEffect(() => {
@@ -163,14 +160,6 @@ export function InitPanel({ workspace, remote, onBusyChange }: {
     }, 1000)
     return () => { clearInterval(timer) }
   }, [generating, projectBusy])
-
-  useEffect(() => {
-    setGraphState(null)
-    void remote.readCodeGraphStatus({ path: workspace }).then(result => {
-      if (result.ok) setGraphState(result.value)
-      else setGraphMessage(`CodeGraph 状态读取失败：${describeError(result.error)}`)
-    }, error => { setGraphMessage(`CodeGraph 状态读取失败：${error instanceof Error ? error.message : String(error)}`) })
-  }, [workspace, remote])
 
   useEffect(() => {
     setRegenerationTarget(null)
@@ -251,23 +240,6 @@ export function InitPanel({ workspace, remote, onBusyChange }: {
     } finally { setPlanBusy(false) }
   }
 
-  const prepareGraph = async (): Promise<void> => {
-    const installing = graphState?.installed !== true
-    if (!window.confirm(installing
-      ? '将在运行 DSH 的机器上通过 npm 全局安装 CodeGraph，并在当前项目建立索引。确认继续？'
-      : `将在 ${workspace} 建立或更新 CodeGraph 索引。确认继续？`)) return
-    setGraphBusy(true)
-    setGraphMessage('')
-    try {
-      const result = await remote.prepareCodeGraph({ path: workspace, install: installing })
-      if (!result.ok) throw new Error(describeError(result.error))
-      setGraphState(result.value)
-      setGraphMessage('项目索引已就绪。各步骤可用 init_query_codegraph 按需查询；可重新读取本步证据更新提示词，手动编辑不会自动覆盖。')
-    } catch (error) {
-      setGraphMessage(`CodeGraph 准备失败：${error instanceof Error ? error.message : String(error)}`)
-    } finally { setGraphBusy(false) }
-  }
-
   useEffect(() => {
     if (projectBusy || projectPlan === null) return
     const steps = projectInitSteps(projectPlan.inventory,
@@ -283,7 +255,6 @@ export function InitPanel({ workspace, remote, onBusyChange }: {
         setEvidenceDrafts(previous => ({ ...previous, [target]: {
           target, prompt: result.value.evidence_prompt, paths: result.value.evidence_paths,
           ...(previous[target]?.reads ? { reads: previous[target].reads } : {}),
-          ...(previous[target]?.graph_queries ? { graph_queries: previous[target].graph_queries } : {}),
         } }))
         setStepEvidenceMessage('')
       } else setStepEvidenceMessage(`读取 ${target} 证据失败：${describeError(result.error)}`)
@@ -356,7 +327,7 @@ export function InitPanel({ workspace, remote, onBusyChange }: {
         if (result.value.resource === null && resources.some(resource => resource.name === step.name)) {
           throw new Error('本次未生成有效草案，原有草案已保留，可审阅后决定是否重试')
         }
-        evidenceEntries = { ...evidenceEntries, [step.name]: { ...evidence, reads: result.value.reads ?? [], graph_queries: result.value.graph_queries ?? [] } }
+        evidenceEntries = { ...evidenceEntries, [step.name]: { ...evidence, reads: result.value.reads ?? [] } }
         setEvidenceDrafts(evidenceEntries)
         writeEvidenceDrafts(workspace, projectPlan, evidenceEntries)
         resources = resources.filter(resource => resource.name !== step.name)
@@ -570,22 +541,7 @@ export function InitPanel({ workspace, remote, onBusyChange }: {
       createElement('p', { style: styles.muted },
         '团队共享时，请将生成的 .dsh/skills、.dsh/rules 和 .dsh/meta.json 纳入 Git；审核报告可保留在本地。'),
       createElement('p', { style: styles.muted },
-        '初始化先提供仓库路径，由模型通过只读工具列目录、搜索并按需读取源码；生成后可核对实际读取的文件与行号。CodeGraph 可选，具体调用关系仍须核对源码。'),
-      createElement('div', { style: card },
-        createElement('strong', null, 'CodeGraph 项目索引（可选）'),
-        createElement('p', { style: styles.muted }, graphState?.indexed
-          ? '项目索引已就绪，各步骤可通过 init_query_codegraph 查询目录与符号线索，并读取源码核对。'
-          : graphState?.summary ?? '正在检查 CodeGraph 是否可用…'),
-        graphState?.indexed ? createElement('details', null,
-          createElement('summary', null, '查看索引统计'),
-          createElement('pre', { style: { ...styles.muted, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 180, overflowY: 'auto' } },
-            graphState.summary)) : null,
-        createElement('div', { style: styles.row },
-          createElement(Button, { variant: 'outline', size: 'sm', disabled: graphBusy || projectBusy,
-            onClick: () => { void prepareGraph() } }, graphBusy ? '准备索引中…'
-              : !graphState?.installed ? '安装 CodeGraph 并建立索引' : graphState.indexed ? '更新项目索引' : '建立项目索引'),
-          createElement('a', { href: 'https://github.com/colbymchenry/codegraph', target: '_blank', rel: 'noreferrer' }, 'CodeGraph 官方项目')),
-        graphMessage ? createElement('p', { role: 'status', style: styles.status }, graphMessage) : null),
+        '初始化先提供仓库路径，由模型通过只读工具列目录、搜索并按需读取源码；生成后可核对实际读取的文件与行号。'),
       createElement('div', { style: card },
         createElement('div', { style: styles.row },
           createElement('strong', null, '初始化依据与预期资源'),
@@ -676,10 +632,6 @@ export function InitPanel({ workspace, remote, onBusyChange }: {
           createElement('p', { style: styles.muted }, '记录对应上次生成时的文件版本，表示这些行已返回给模型；不代表整个文件或整个仓库已被审阅。'),
           ...stepEvidence.reads.map((read, index) => createElement('div', { key: index, style: { ...styles.muted, overflowWrap: 'anywhere' } },
             `${read.path}:${read.start_line}-${read.end_line} · SHA256 ${read.sha256}`))) : null,
-        stepEvidence?.graph_queries?.length ? createElement('details', null,
-          createElement('summary', null, `查看本步 CodeGraph 查询记录（${stepEvidence.graph_queries.length} 次）`),
-          ...stepEvidence.graph_queries.map((query, index) => createElement('div', { key: index, style: styles.muted },
-            `${query.mode}${query.query ? ` · ${query.query}` : ''} · ${query.ok ? '已返回结果（仍须核对源码）' : '查询失败，不能作为证据'}`))) : null,
         selectedStep && stepErrors[selectedStep.name] ? createElement('p', { role: 'status', style: styles.status }, `上次生成失败：${stepErrors[selectedStep.name]}`) : null,
         stepEvidenceMessage ? createElement('p', { role: 'status', style: styles.status }, stepEvidenceMessage) : null)
         : null,

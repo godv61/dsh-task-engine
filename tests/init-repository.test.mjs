@@ -107,7 +107,7 @@ test('model tool conversation returns actual file content and call identity befo
   let turns = 0
   const output = await runInitRepositoryModel(async function* (options) {
     turns++
-    assert.equal(options.tools.length, 4)
+    assert.deepEqual(options.tools.map(tool => tool.name), ['init_list_directory', 'init_read_file', 'init_search_file'])
     if (turns === 1) {
       yield { type: 'tool-call-delta', index: 0, id: 'read-1', name: 'init_read_file', argumentsDelta: '{"path":' }
       yield { type: 'tool-call-delta', index: 0, id: 'read-1', argumentsDelta: '"README.md"}' }
@@ -150,7 +150,7 @@ test('five steps discover different real entry paths, including nested Maven sou
   assert.match(prompts[3], /事务/)
   assert.match(prompts[4], /不跨应用套用约定/)
   for (const prompt of prompts) assert.doesNotMatch(prompt, /QMS|QDM|稽核|Vue2|Vue3|RuoYi|Java 教程|Vue 教程/iu)
-  for (const prompt of prompts) assert.match(prompt, /init_query_codegraph/)
+  for (const prompt of prompts) assert.doesNotMatch(prompt, /codegraph/iu)
 })
 
 test('initialization derives facts from different repository types without importing a business project or framework assumption', async t => {
@@ -181,24 +181,16 @@ test('initialization derives facts from different repository types without impor
     assert.ok(paths.includes(sample.expected), JSON.stringify(paths))
     const prompt = initPathPrompt(f.root, inventory, step, paths).evidence_prompt
     assert.doesNotMatch(prompt, /QMS|QDM|稽核|Vue2|Vue3|RuoYi|fp-bussiness|qdmai/iu)
-    assert.match(prompt, /init_query_codegraph/)
+    assert.doesNotMatch(prompt, /codegraph/iu)
   })
 })
 
-test('CodeGraph tool uses the selected root, records queries, and never counts graph metadata as source reads', async t => {
+test('obsolete initialization calls are rejected and generated indexes stay outside source evidence', async t => {
   const f = fixture(t)
-  const calls = []
-  const reader = new InitRepositoryReader(f.probe, f.root, async (root, mode, query) => {
-    calls.push({ root, mode, query })
-    if (mode === 'context') throw new Error('graph query unavailable')
-    return { installed: true, indexed: true }
-  })
-  assert.equal((await result(reader, 'init_query_codegraph', { mode: 'status' })).isError, false)
-  assert.equal((await result(reader, 'init_query_codegraph', { mode: 'context', query: 'employee' })).isError, true)
-  assert.equal((await result(reader, 'init_query_codegraph', { mode: 'sync' })).isError, true)
-  assert.equal(calls[0].root, f.root)
-  assert.equal(reader.reads.length, 0)
-  assert.deepEqual(reader.graphQueries, [{ mode: 'status', ok: true }, { mode: 'context', query: 'employee', ok: false }])
+  const reader = new InitRepositoryReader(f.probe, f.root)
+  assert.equal((await result(reader, 'init_query_codegraph', { mode: 'status' })).isError, true)
+  assert.throws(() => initReadablePath('.codegraph/codegraph.db'), /路径不可读取/)
+  assert.deepEqual(reader.reads, [])
 })
 
 test('a model without file tools cannot submit an invented nonempty initialization resource', async t => {
@@ -274,7 +266,7 @@ test('elapsed time alone no longer forces composition at 110 seconds', async t =
   await runInitRepositoryModel(async function* (request) {
     turns++
     if (turns === 1) { t.mock.timers.tick(200_000); yield* readChunk() }
-    else { assert.equal(request.tools.length, 4); yield* textChunks('{"resources":[]}') }
+    else { assert.equal(request.tools.length, 3); yield* textChunks('{"resources":[]}') }
   }, options(), f.reader)
   assert.equal(turns, 2)
   assert.equal(f.reader.reads.length, 1)

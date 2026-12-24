@@ -10,7 +10,7 @@
 
 import type { ResourceImportRequest, ResourcePreview } from '../resource-types.ts'
 import type { MetaSkill } from '../adaptive.ts'
-import type { InitGraphQueryRecord, InitReadRecord, InitResource, ProjectInventory } from '../project-init.ts'
+import type { InitReadRecord, InitResource, ProjectInventory } from '../project-init.ts'
 import type { SonarProjectRuleView } from '../sonar-rule-catalog.ts'
 import type { TaskLedgerView } from '../task-ledger-types.ts'
 import { createElement, useCallback, useEffect, useMemo, useState } from 'react'
@@ -196,7 +196,6 @@ export interface ProjectInitStepResult {
   resource: InitResource | null
   reason: string
   reads?: InitReadRecord[]
-  graph_queries?: InitGraphQueryRecord[]
 }
 
 export interface InitJobView {
@@ -205,12 +204,6 @@ export interface InitJobView {
   updated_at: string
   result?: ProjectInitStepResult
   error?: string
-}
-
-export interface CodeGraphState {
-  installed: boolean
-  indexed: boolean
-  summary: string
 }
 
 /** The mounted `task-engine` Remote namespace. */
@@ -253,8 +246,6 @@ export interface TaskEngineRemote {
   generateInit(request: { path: string }): Promise<RemoteResult<InitDraft>>
   inspectProjectInit(request: { path: string }): Promise<RemoteResult<ProjectInitPromptView>>
   inspectProjectInitStep(request: { path: string; target: string }): Promise<RemoteResult<ProjectInitStepPromptView>>
-  readCodeGraphStatus(request: { path: string }): Promise<RemoteResult<CodeGraphState>>
-  prepareCodeGraph(request: { path: string; install: boolean }): Promise<RemoteResult<CodeGraphState>>
   generateProjectInit(request: { path: string; system_prompt?: string; user_prompt?: string }): Promise<RemoteResult<ProjectInitPreview>>
   generateProjectInitStep(request: { path: string; target: string; prior_resources: InitResource[];
     system_prompt?: string; user_prompt?: string; step_prompt?: string; evidence_prompt?: string; timeout_minutes?: number }): Promise<RemoteResult<ProjectInitStepResult>>

@@ -386,14 +386,11 @@ const projectInitStepRequestSchema = projectInitGenerateRequestSchema.extend({
 })
 const projectInitStepInspectRequestSchema = initGenerateRequestSchema.extend({ target: z.string() })
 const projectInitStepResultSchema = z.object({ resource: projectInitResourceSchema.nullable(), reason: z.string(),
-  reads: z.array(z.object({ path: z.string(), start_line: z.number(), end_line: z.number(), sha256: z.string() })).optional(),
-  graph_queries: z.array(z.object({ mode: z.enum(['status', 'files', 'context']), query: z.string().optional(), ok: z.boolean() })).optional() })
+  reads: z.array(z.object({ path: z.string(), start_line: z.number(), end_line: z.number(), sha256: z.string() })).optional() })
 const projectInitJobRequestSchema = z.object({ path: z.string(), job_id: z.string().optional(),
   generation: projectInitStepRequestSchema.omit({ path: true }).extend({ generation_id: z.string().max(80).optional() }).optional() })
 const projectInitJobViewSchema = z.object({ job_id: z.string(), status: z.enum(['running', 'completed', 'failed']),
   updated_at: z.string(), result: projectInitStepResultSchema.optional(), error: z.string().optional() })
-const codeGraphStateSchema = z.object({ installed: z.boolean(), indexed: z.boolean(), summary: z.string() })
-const codeGraphPrepareRequestSchema = z.object({ path: z.string(), install: z.boolean() })
 const projectInitPreviewRequestSchema = z.object({ path: z.string(), resources: z.array(projectInitResourceSchema) })
 const projectInitPreviewSchema = z.object({
   ok: z.boolean(), inventory: projectInitInventorySchema, resources: z.array(projectInitResourceSchema),
@@ -826,20 +823,6 @@ export const TYPERT_REMOTE = {
           create: () => projectInitStepInspectRequestSchema, schema: projectInitStepInspectRequestSchema } }],
       result: { mode: 'strict', typeSymbol: `${PACKAGE}/types#ProjectInitStepPromptView`,
         create: () => projectInitStepPromptViewSchema, schema: projectInitStepPromptViewSchema },
-    },
-    {
-      id: `${PACKAGE}#task-engine/readCodeGraphStatus`, service: 'taskEngineController', namespace: 'task-engine',
-      method: 'readCodeGraphStatus', invocation: { kind: 'direct' },
-      parameters: [{ name: 'request', wire: 'request', source: 'json',
-        codec: { mode: 'strict', typeSymbol: `${PACKAGE}/types#InitGenerateRequest`, create: () => initGenerateRequestSchema, schema: initGenerateRequestSchema } }],
-      result: { mode: 'strict', typeSymbol: `${PACKAGE}/types#CodeGraphState`, create: () => codeGraphStateSchema, schema: codeGraphStateSchema },
-    },
-    {
-      id: `${PACKAGE}#task-engine/prepareCodeGraph`, service: 'taskEngineController', namespace: 'task-engine',
-      method: 'prepareCodeGraph', invocation: { kind: 'direct' },
-      parameters: [{ name: 'request', wire: 'request', source: 'json',
-        codec: { mode: 'strict', typeSymbol: `${PACKAGE}/types#CodeGraphPrepareRequest`, create: () => codeGraphPrepareRequestSchema, schema: codeGraphPrepareRequestSchema } }],
-      result: { mode: 'strict', typeSymbol: `${PACKAGE}/types#CodeGraphState`, create: () => codeGraphStateSchema, schema: codeGraphStateSchema },
     },
     {
       id: `${PACKAGE}#task-engine/generateProjectInit`, service: 'taskEngineController', namespace: 'task-engine',

@@ -647,7 +647,7 @@ test('project initialization generates one ordered resource at a time and can sk
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test' }) }
     } },
   }
-  const plan = await Controller.prototype.inspectProjectInit.call(receiver, { path: f.cwd, include_graph: false })
+  const plan = await Controller.prototype.inspectProjectInit.call(receiver, { path: f.cwd })
   const steps = projectInitSteps(plan.inventory, new Set())
   assert.equal(steps[0].name, map.name)
   assert.equal(steps.some(item => item.name === 'adaptive-project-requirements-analysis'), false)

@@ -77,12 +77,6 @@ export interface InitReadRecord {
   sha256: string
 }
 
-export interface InitGraphQueryRecord {
-  mode: 'status' | 'files' | 'context'
-  query?: string
-  ok: boolean
-}
-
 /** A stable order keeps each model response small and makes failed steps resumable. */
 export function projectInitSteps(inventory: ProjectInventory, existing: ReadonlySet<string>): ProjectInitStep[] {
   const project = inventory.project_name
@@ -127,7 +121,7 @@ export function projectMapCoverageGaps(content: string, inventory: ProjectInvent
 export function projectMapScopeNote(inventory: ProjectInventory): string {
   const discovery = inventory.discovery
   if (!discovery || discovery.status === 'complete') return ''
-  return `> 发现范围：目录发现尚未完成（已列出 ${discovery.directories} 个目录、${discovery.entries} 个条目）。本地图依据已发现路径与实际查阅文件整理；未发现或未查阅的部分仍待核对，不代表不存在。后续需求可继续通过源码及可用的 CodeGraph 索引定位。\n\n`
+  return `> 发现范围：目录发现尚未完成（已列出 ${discovery.directories} 个目录、${discovery.entries} 个条目）。本地图依据已发现路径与实际查阅文件整理；未发现或未查阅的部分仍待核对，不代表不存在。后续需求可继续通过目录和源码定位。\n\n`
 }
 
 const MANIFESTS = ['pom.xml', 'build.gradle', 'build.gradle.kts', 'package.json', 'go.mod', 'pyproject.toml', 'Cargo.toml']

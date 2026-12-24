@@ -37,14 +37,12 @@ import { localReviewGate, unresolvedBlockingFindings, validAuditIncludePaths, va
 import { lastLocalRuleUpdate, prepareLocalAnalyzer } from './sonarlint-local.ts'
 import { listSonarProjectRules, projectAnalyzedLanguages, type SonarProjectRuleView } from './sonar-rule-catalog.ts'
 import { reviewedProfileCoverage } from './sonar-report.ts'
-import { codeGraphEvidence, codeGraphInitHint, codeGraphStatus, prepareCodeGraph, type CodeGraphState } from './codegraph-init.ts'
 import { inspectTaskFiles } from './dev-task.ts'
 import { groupEvidenceBlockers, verificationGroupViews } from './verification-state.ts'
 import { initJob, type InitJobView } from './init-jobs.ts'
 import { INIT_ATTEMPT_TIMEOUT_MS, initTimeBudget, withInitTimeout } from './init-timeout.ts'
 import { renderInitStepPrompt } from './init-prompt.ts'
 import { discoverInitStepPaths, initPathPrompt, InitOutputError, InitRepositoryReader, runInitRepositoryModel, type InitReadRecord } from './init-repository.ts'
-import type { InitGraphQueryRecord } from './project-init.ts'
 import { reviewEvidenceBlockers } from './evidence-gate.ts'
 import { appendInitMount, mountLoading, mountName, validMetaMount } from './skill-loading.ts'
 import { requirementsView, taskExecutionProblem } from './requirements.ts'
@@ -381,7 +379,6 @@ export interface ProjectInitStepResult {
   resource: InitResource | null
   reason: string
   reads?: InitReadRecord[]
-  graph_queries?: InitGraphQueryRecord[]
 }
 
 export interface ProjectInitApplyResult {
@@ -1230,7 +1227,7 @@ export default class TaskEngineController extends TypertRemoteService {
 
   /** Show the exact model input and repository suggestions before generation. */
   @Remote
-  async inspectProjectInit(request: { path: string; include_graph?: boolean }): Promise<ProjectInitPromptView> {
+  async inspectProjectInit(request: { path: string }): Promise<ProjectInitPromptView> {
     const path = await this.projectInitRoot(request.path)
     const fs = this.fs()
     const probe = projectInitProbe(fs)
@@ -1254,17 +1251,6 @@ export default class TaskEngineController extends TypertRemoteService {
     return projectInitStepEvidence(probe, path, inventory, step)
   }
 
-  /** CodeGraph is optional and never installed or indexed by passive page reads. */
-  @Remote
-  async readCodeGraphStatus(request: { path: string }): Promise<CodeGraphState> {
-    return codeGraphStatus(await this.projectInitRoot(request.path))
-  }
-
-  @Remote
-  async prepareCodeGraph(request: { path: string; install: boolean }): Promise<CodeGraphState> {
-    return prepareCodeGraph(await this.projectInitRoot(request.path), request.install)
-  }
-
   /** Scan the selected project and draft reviewable Skill/Rule files in this panel. */
   @Remote
   async generateProjectInit(request: { path: string; system_prompt?: string; user_prompt?: string }): Promise<ProjectInitPreview> {
@@ -1276,8 +1262,7 @@ export default class TaskEngineController extends TypertRemoteService {
     if (defaultModel === undefined) throw new Error('请先在「模型」页配置默认模型')
     const systemPrompt = request.system_prompt ?? plan.system_prompt
     const fullEvidence = await projectInitEvidence(projectInitProbe(this.fs()), path, plan.inventory)
-    const graphEvidence = await codeGraphEvidence(path, projectMapCoveragePaths(plan.inventory).filter(item => !item.includes('.')))
-    const userPrompt = `${request.user_prompt ?? plan.user_prompt}\n\n仓库证据：\n${fullEvidence}${graphEvidence ? `\n\nCodeGraph 待核对的索引证据：\n${graphEvidence}` : ''}`
+    const userPrompt = `${request.user_prompt ?? plan.user_prompt}\n\n仓库证据：\n${fullEvidence}`
     if (!systemPrompt.trim() || systemPrompt.length > 12_000 || !userPrompt.trim() || userPrompt.length > 100_000) {
       throw new Error('初始化提示词不能为空，系统提示词最多 12000 字符，仓库提示词最多 100000 字符')
     }
@@ -1340,7 +1325,7 @@ export default class TaskEngineController extends TypertRemoteService {
   async generateProjectInitStep(request: { path: string; target: string; prior_resources: InitResource[];
     system_prompt?: string; user_prompt?: string; step_prompt?: string; evidence_prompt?: string; timeout_minutes?: number }): Promise<ProjectInitStepResult> {
     const budget = initTimeBudget(request.timeout_minutes)
-    const plan = await this.inspectProjectInit({ path: request.path, include_graph: false })
+    const plan = await this.inspectProjectInit({ path: request.path })
     const existing = new Set(plan.existing.filter(item => item.exists).map(item => item.name))
     const target = projectInitSteps(plan.inventory, existing).find(item => item.name === request.target)
     if (!target) throw new Error(`初始化步骤不存在或资源已存在：${request.target}`)
@@ -1402,7 +1387,7 @@ export default class TaskEngineController extends TypertRemoteService {
     }, Math.max(1, deadline - Date.now()), `${target.name} 生成超过${budget.generationMs / 60_000}分钟预算，请从这一步继续`)
     try {
       const resource = await run()
-      return { resource, reason: resource === null ? '仓库证据不足，跳过可选资源' : '已生成草案', reads: reader!.reads, graph_queries: reader!.graphQueries }
+      return { resource, reason: resource === null ? '仓库证据不足，跳过可选资源' : '已生成草案', reads: reader!.reads }
     } catch (firstError) {
       if (firstError instanceof InitOutputError) throw new Error(`${target.name} 草案校验失败：${firstError.message}。本步可单独重试；其他草案保留`)
       const firstMessage = firstError instanceof Error ? firstError.message : String(firstError)
@@ -1410,7 +1395,7 @@ export default class TaskEngineController extends TypertRemoteService {
       if (!/timeout|timed out|超时|network|fetch failed|ECONN|ETIMEDOUT|EAI_AGAIN|rate.?limit|429|\b50[0234]\b|overloaded|temporarily unavailable/iu.test(firstMessage)) throw firstError
       try {
         const resource = await run(firstMessage)
-        return { resource, reason: resource === null ? '仓库证据不足，跳过可选资源' : '请求中断后重试并生成草案', reads: reader!.reads, graph_queries: reader!.graphQueries }
+        return { resource, reason: resource === null ? '仓库证据不足，跳过可选资源' : '请求中断后重试并生成草案', reads: reader!.reads }
       } catch (secondError) {
         throw new Error(`${target.name} 生成失败：${secondError instanceof Error ? secondError.message : String(secondError)}。本步可单独重试；首次错误：${firstError instanceof Error ? firstError.message : String(firstError)}`)
       }
@@ -1425,7 +1410,7 @@ export default class TaskEngineController extends TypertRemoteService {
     const path = await this.projectInitRoot(request.path)
     if (request.generation) {
       const budget = initTimeBudget(request.generation.timeout_minutes)
-      const plan = await this.inspectProjectInit({ path, include_graph: false })
+      const plan = await this.inspectProjectInit({ path })
       const id = hashText(JSON.stringify([request.generation, plan.inventory]))
       return initJob(this.fs(), path, id, () => this.generateProjectInitStep({ path, ...request.generation! }), budget.jobMs)
     }
@@ -2100,7 +2085,7 @@ async function projectInitEvidence(probe: FileProbe, root: string, inventory: Pr
 async function projectInitStepEvidence(probe: FileProbe, root: string, inventory: ProjectInventory,
   step: ProjectInitStep): Promise<ProjectInitStepPromptView> {
   const paths = await discoverInitStepPaths(probe, root, inventory, step)
-  return { target: step.name, ...initPathPrompt(root, inventory, step, paths, codeGraphInitHint(root)) }
+  return { target: step.name, ...initPathPrompt(root, inventory, step, paths) }
 }
 
 /** Count physical lines after CRLF normalization; an empty string counts as one. */

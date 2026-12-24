@@ -73,7 +73,7 @@ test('initialization budgets default to 10 minutes with bounded configurable val
 test('external initialization prompt renders the selected task and translates plugin-only tool names', () => {
   const prompt = externalInitPrompt({ root: '/repo', target: { name: 'repo-project-map', kind: 'skill', required: false,
     why: 'repository navigation', meta_skills: ['architecture-design'] }, system: 'system edited by user', user: 'project facts edited by user',
-    step: '{{previous}}\n{{target}}\n{{meta_skills}}\n{{limit}}', evidence: 'READ THIS PATH: README.md; init_read_file init_list_directory init_search_file init_query_codegraph',
+    step: '{{previous}}\n{{target}}\n{{meta_skills}}\n{{limit}}', evidence: 'READ THIS PATH: README.md; init_read_file init_list_directory init_search_file',
     prior: [{ ...resource('repo-tech-stack'), description: 'existing draft $&' }] })
   assert.match(prompt, /repo-project-map/)
   assert.match(prompt, /6000/)
@@ -82,7 +82,7 @@ test('external initialization prompt renders the selected task and translates pl
   assert.match(prompt, /READ THIS PATH: README.md/)
   assert.match(prompt, /如果不能访问源码/)
   assert.match(prompt, /不自动写文件/)
-  assert.doesNotMatch(prompt, /init_read_file|init_list_directory|init_search_file|init_query_codegraph|\{\{(?:target|previous|limit|meta_skills)\}\}/)
+  assert.doesNotMatch(prompt, /init_read_file|init_list_directory|init_search_file|\{\{(?:target|previous|limit|meta_skills)\}\}/)
 })
 
 test('pending job identity survives navigation, while changed inputs and explicit resets start a new attempt', () => {
